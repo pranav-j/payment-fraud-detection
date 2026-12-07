@@ -1,0 +1,30 @@
+# Payment Fraud Detection (IEEE-CIS)
+
+A fraud detection model for card-not-present e-commerce payments, built on the [IEEE-CIS Fraud Detection](https://www.kaggle.com/competitions/ieee-fraud-detection) dataset (Vesta, about 590k labelled transactions, 3.5% fraud).
+
+The repo shows the path as well as the final model: each phase does the naive thing first, measures what went wrong, and fixes it. Every pitfall is logged in [`LEARNINGS.md`](LEARNINGS.md) as symptom → diagnosis → fix → result.
+
+## Phases
+
+| # | Notebook | Topic | Status |
+|---|---|---|---|
+| 1 | [`01_load_and_eda`](notebooks/01_load_and_eda.ipynb) | Loading, joins, time structure, missing values, categorical columns, safe memory reduction | ✅ |
+| 2 | | Naive baseline and metrics for imbalanced data | ⏳ |
+| 3 | | Validation strategy: time-based split, adversarial validation | ⏳ |
+| 4 | | Class imbalance: weights vs resampling, calibration | ⏳ |
+| 5 | | Feature engineering: frequency and target encoding, user IDs, aggregates | ⏳ |
+| 6 | | Gradient boosting models and tuning | ⏳ |
+| 7 | | Turning scores into decisions: thresholds, cost, recall at fixed FPR | ⏳ |
+| 8 | | Explainability with SHAP | ⏳ |
+| 9 | | Production concerns: label delay, feedback loops, drift | ⏳ |
+
+## Setup
+
+```bash
+uv sync
+# Accept the competition rules on Kaggle first, then:
+mkdir -p data/raw && cd data/raw
+kaggle competitions download -c ieee-fraud-detection && unzip ieee-fraud-detection.zip && rm ieee-fraud-detection.zip
+```
+
+Run notebooks with the project environment (`.venv`). The data isn't included in this repo; the Kaggle competition rules don't allow redistributing it.
