@@ -26,6 +26,10 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 | 3 | 02 | LGBM defaults, no DT/ID | random 80/20 (5 seeds) | 0.9326 ± 0.0009 | 0.693 | – | – | Random split can't see the improvement |
 | 4 | 02 | LGBM defaults, no DT/ID | time 80/20 (5 seeds) | 0.9011 ± 0.0022 | 0.502 | 0.9202 | 0.9031 | **Current baseline** |
 | 5 | 02 | LGBM defaults, all features | time 80/20 + 30-day gap | 0.8887 | 0.479 | – | – | The gap costs about 0.01 |
+| 6 | 03 | id_31 → browser family | time 80/20 (3 seeds) | 0.9009 ± 0.0027 | 0.512 | 0.9232 | 0.9015 | Neutral (within noise) |
+| 7 | 03 | Drop adversarial top 10 | time 80/20 (3 seeds) | 0.8977 ± 0.0016 | 0.506 | 0.9206 | 0.8986 | Hurts: drifting features are also predictive |
+| 8 | 03 | Drop adversarial top 50 | time 80/20 (3 seeds) | 0.8936 ± 0.0022 | 0.500 | 0.9183 | 0.8982 | Hurts more |
+| 9 | 03 | Add D1n | time 80/20 (3 seeds) | 0.9009 ± 0.0016 | 0.508 | 0.9231 | 0.9026 | Neutral as a raw feature; used for user IDs in Phase 5 |
 
 ---
 
@@ -88,3 +92,22 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 ### [Phase 2] Accuracy and the 0.5 threshold mislead
 - **Fact:** at 0.5 the time-split model catches 34% of fraud with 97.3% accuracy, against 96.6% for "always legit". At FPR = 1% it catches 43%; reviewing the top 1% of transactions catches 25% at 86% precision.
 - **Lesson:** report ROC-AUC, PR-AUC (against the 3.5% base rate) and operating points. Choosing the threshold is a business decision (Phase 7).
+
+### [Phase 3] Adversarial validation with an ID column gives AUC 1.0
+- **Symptom:** the train-vs-test classifier scored AUC = 1.0000, with 99.97% of its gain from `TransactionID`.
+- **Diagnosis:** IDs and timestamps increase monotonically and test comes after train, so one split separates the sets perfectly.
+- **Fix:** drop the trivial giveaways first. The real adversarial AUC was 0.91.
+
+### [Phase 3] Dropping drifting features hurt
+- **What I did:** recursive adversarial elimination. AUC went 0.91 → 0.82 after dropping 10 features, then plateaued at 0.80 after dropping 50.
+- **Symptom:** the fraud model got worse. Dropping the top 10 cost −0.004 on the time split and −0.0045 on the private LB; dropping the top 50 cost −0.008 and −0.005.
+- **Diagnosis:** the drifting features (`id_31` browser version, D-column counters, `C12`) are also predictive. Drift is spread thinly over hundreds of V/C columns, so it can't be removed anyway.
+- **Lesson:** adversarial validation diagnoses drift; time-based validation decides what to do about it. Drop a feature only if it drifts *and* the time split shows it hurts.
+- **Interview one-liner:** "Adversarial validation found the browser-version feature was 31% of what separates train from test. But removing drifting features cost half a point on the leaderboard, because drift and signal live in the same features."
+
+### [Phase 3] "Normalising" the D columns increased drift
+- **What I did:** applied the popular `D1n = day − D1` trick, expecting it to remove time drift.
+- **Symptom:** single-feature adversarial AUC rose for every D column (D1: 0.54 → 0.91).
+- **Diagnosis:** raw D1 ("days since the card was first seen") has a stable distribution. D1n is the card's *start date*, an identifier: 70.7% of test rows come from cards first seen after training ended.
+- **Fix:** don't use D1n as a drift fix. Use it as an ingredient of a user ID (Phase 5), which is how the winning solutions used it.
+- **Interview one-liner:** "I tested a popular feature trick before trusting it, and it did the opposite of what the forums claimed. Understanding *why* turned it into the key to building user IDs."

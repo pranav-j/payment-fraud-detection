@@ -10,7 +10,7 @@ The repo shows the path as well as the final model: each phase does the naive th
 |---|---|---|---|
 | 1 | [`01_load_and_eda`](notebooks/01_load_and_eda.ipynb) | Loading, joins, time structure, missing values, categorical columns, safe memory reduction | ✅ |
 | 2 | [`02_baseline_and_validation`](notebooks/02_baseline_and_validation.ipynb) | Baseline, metrics for imbalanced data, random vs time-based validation against the Kaggle LB, seed noise | ✅ |
-| 3 | | Drift and adversarial validation: finding features that don't transfer to the future | ⏳ |
+| 3 | [`03_drift_adversarial_validation`](notebooks/03_drift_adversarial_validation.ipynb) | Adversarial validation, drift diagnosis, why dropping drifting features hurt, the D-column normalisation trap | ✅ |
 | 4 | | Class imbalance: weights vs resampling, calibration | ⏳ |
 | 5 | | Feature engineering: frequency and target encoding, user IDs, aggregates | ⏳ |
 | 6 | | Gradient boosting models and tuning | ⏳ |
