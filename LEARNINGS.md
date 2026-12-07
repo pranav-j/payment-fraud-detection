@@ -21,6 +21,11 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 
 | # | Notebook | Change | Validation scheme | Local ROC-AUC | Local PR-AUC | Public LB | Private LB | Notes |
 |---|---|---|---|---|---|---|---|---|
+| 1 | 02 | LGBM defaults, all features | random 80/20 (5 seeds) | 0.9324 ± 0.0014 | 0.695 | – | – | Overestimates the private LB by 0.03 |
+| 2 | 02 | LGBM defaults, all features | time 80/20 (5 seeds) | 0.8972 ± 0.0013 | 0.487 | 0.9207 | 0.9016 | Within 0.005 of the private LB |
+| 3 | 02 | LGBM defaults, no DT/ID | random 80/20 (5 seeds) | 0.9326 ± 0.0009 | 0.693 | – | – | Random split can't see the improvement |
+| 4 | 02 | LGBM defaults, no DT/ID | time 80/20 (5 seeds) | 0.9011 ± 0.0022 | 0.502 | 0.9202 | 0.9031 | **Current baseline** |
+| 5 | 02 | LGBM defaults, all features | time 80/20 + 30-day gap | 0.8887 | 0.479 | – | – | The gap costs about 0.01 |
 
 ---
 
@@ -54,3 +59,32 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 - **Fact:** train covers days 1–183 and test covers days 213–396 (`TransactionDT` is in seconds; there's a clear 24-hour cycle). The busiest day is around 22 December if day 0 is 2017-11-30.
 - **Implication:** validation must be time-based, ideally with a gap. To be measured in Phase 2: how much a random split overestimates the score.
 
+
+### [Phase 2] Random split overestimated ROC-AUC by 0.03
+- **What I did:** stratified random 80/20 split, LightGBM defaults.
+- **Symptom:** random split 0.932 vs time split 0.897 (5-seed means). PR-AUC 0.70 vs 0.49. The Kaggle private LB came in at 0.902.
+- **Diagnosis:** with a random split, validation rows sit among training rows from the same days, cards and fraud campaigns. The model gets credit for recognising patterns it has effectively already seen. Test is 1–7 months in the future, after a 30-day gap.
+- **Fix:** time-based validation (train on days 1–141, validate on days 141–182). The time split was within 0.005 of the private LB.
+- **Interview one-liner:** "My random-split AUC was 0.93; the leaderboard said 0.90. Splitting by time, the way the data was actually split, matched the leaderboard within half a point, so all later decisions used time-based validation."
+
+### [Phase 2] The random split was blind to a leaky feature
+- **What I did:** compared the model with and without `TransactionDT` / `TransactionID`.
+- **Symptom:** on the random split, dropping them changed nothing (0.9324 → 0.9326). On the time split it gained +0.004 (about 2 standard deviations across 5 seeds), and on the private LB +0.0015.
+- **Diagnosis:** absolute time and row IDs let the model memorise "fraud was high around time T". That works inside the training period and never transfers, because future values are always outside the training range.
+- **Interview one-liner:** "The validation scheme decides which ideas look good. A random split couldn't see that the timestamp was hurting generalisation."
+
+### [Phase 2] Seed noise was as large as the effects I was measuring
+- **What I did:** ran the same comparison twice. The second run disagreed with the first about the direction of a small effect.
+- **Diagnosis:** LightGBM samples 200k rows to build its histogram bins (`bin_construct_sample_cnt`), so `random_state` matters even with default parameters. ROC-AUC varies by about ±0.0015 across seeds and PR-AUC by about ±0.02.
+- **Fix:** compare experiments by their mean over 5 seeds and report the standard deviation. Treat differences under about 2 standard deviations as noise.
+- **Interview one-liner:** "Before claiming a +0.002 gain, I measured seed-to-seed variance. It was ±0.0015, so I switched to multi-seed comparisons."
+
+### [Phase 2] Text columns: LightGBM rejects them, and separate encoding mismatches codes
+- **Symptom:** `ValueError: pandas dtypes must be int, float or bool` for the 31 `str` columns. After `astype("category")` on train and test separately, `chrome 63.0` was code 47 in train and code 32 in test.
+- **Diagnosis:** each DataFrame builds its own category list. LightGBM happens to remap to the training categories internally (predictions were identical), but anything consuming `.cat.codes` would silently get wrong values.
+- **Fix:** one vocabulary from train (`to_category`); unseen values map explicitly to NaN.
+- **Bonus:** 61% of test `id_31` (browser) values are unseen in train (Chrome 70/71, Safari 12). This is feature drift, to handle in Phase 3.
+
+### [Phase 2] Accuracy and the 0.5 threshold mislead
+- **Fact:** at 0.5 the time-split model catches 34% of fraud with 97.3% accuracy, against 96.6% for "always legit". At FPR = 1% it catches 43%; reviewing the top 1% of transactions catches 25% at 86% precision.
+- **Lesson:** report ROC-AUC, PR-AUC (against the 3.5% base rate) and operating points. Choosing the threshold is a business decision (Phase 7).

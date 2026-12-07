@@ -9,8 +9,8 @@ The repo shows the path as well as the final model: each phase does the naive th
 | # | Notebook | Topic | Status |
 |---|---|---|---|
 | 1 | [`01_load_and_eda`](notebooks/01_load_and_eda.ipynb) | Loading, joins, time structure, missing values, categorical columns, safe memory reduction | ✅ |
-| 2 | | Naive baseline and metrics for imbalanced data | ⏳ |
-| 3 | | Validation strategy: time-based split, adversarial validation | ⏳ |
+| 2 | [`02_baseline_and_validation`](notebooks/02_baseline_and_validation.ipynb) | Baseline, metrics for imbalanced data, random vs time-based validation against the Kaggle LB, seed noise | ✅ |
+| 3 | | Drift and adversarial validation: finding features that don't transfer to the future | ⏳ |
 | 4 | | Class imbalance: weights vs resampling, calibration | ⏳ |
 | 5 | | Feature engineering: frequency and target encoding, user IDs, aggregates | ⏳ |
 | 6 | | Gradient boosting models and tuning | ⏳ |
