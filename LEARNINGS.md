@@ -44,6 +44,7 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 | 21 | 06 | XGBoost (same features) | 3-way time split (holdout) | 0.9309 | 0.598 | – | – | Weaker; 0.93 correlated with LGBM |
 | 22 | 06 | LGBM + XGB rank blend 80/20 | 3-way time split (holdout) | 0.9367 | 0.625 | – | – | No gain |
 | 23 | 06 | Undersample 1:5, 5 bags (strong model) | 3-way time split (holdout) | 0.9386 | 0.614 | – | – | ROC up, PR down |
+| 24 | 08 | Final + high-cardinality categoricals as integer codes | 3-way time split (holdout, 3 seeds) | 0.9375 ± 0.0009 | 0.635 | 0.9530 | 0.9217 | **Best on both LBs**; found via the noise-importance test |
 
 ---
 
@@ -198,3 +199,54 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 ### [Phase 6] XGBoost and blending didn't help; undersampling no longer did either
 - **Result:** XGBoost 0.931 vs LightGBM 0.937 (possibly overfitting greedy categorical splits on high-cardinality columns). Predictions were 0.93 rank-correlated, so a blend gave no gain. With the strong model, undersampling plus bagging traded PR-AUC (−0.015) for ROC-AUC (+0.002).
 - **Final model:** LightGBM, 469 features, 358 trees, 3 seeds, full data. **Private LB 0.9212** (Phase 2 baseline: 0.9031).
+
+### [Phase 7] Threshold 0.5 left half the money on the table
+- **Setup:** holdout split in time (tuning / evaluation). Assumed costs: missed fraud = amount + $15, false decline = $10.
+- **Result (3 weeks, $341k of fraud):** approving everything cost $375k. Savings by policy:
+  - threshold 0.5: $123k
+  - F1-optimal: $166k
+  - cost-optimal threshold (0.044): $251k
+  - amount-aware Bayes rule (decline if p × (amt + 15) > (1 − p) × 10): **$272k**, catching 84% of fraud dollars
+- **Caveat:** a 9% decline rate follows from the $10 false-decline assumption. State the assumptions and show the sensitivity.
+- **Interview one-liner:** "I chose the threshold from a cost model, not 0.5 or F1. The amount-aware rule saved more than twice what the default threshold did."
+
+### [Phase 7] Calibration drifts with the base rate
+- **Symptom:** mean prediction 2.98% vs an actual 3.75% in the evaluation window (fraud rose from 3.13% in the tuning window). Isotonic calibration fitted on the tuning window only reached 3.34%.
+- **Lesson:** calibration belongs to a time period. Refresh it with the model and monitor the base rate.
+
+### [Phase 7] Tuning the threshold on the reported window overstated savings by 5%
+- **Result:** tuned on the evaluation window itself: $117.7k cost. Tuned on the earlier window (honest): $123.9k.
+
+### [Phase 7] Review capacity → staffing decision
+- **Result:** at 25 reviews/day, 85% precision; at 100/day, 56% precision and 56% recall. The marginal fraud found per extra review fell $103 → $65 → $27 → $10 as the queue grew from 25 to 400 per day.
+- **Also:** at a fixed threshold, the decline rate drifted 7.8% → 9.2% over six weeks while AUC stayed flat. Monitor decisions, not just AUC.
+
+### [Phase 8] A random 1,000-level categorical ranked #1 in importance
+- **What I did:** added pure-noise features (a random continuous value, and a random 1,000-level category) and compared importance measures.
+- **Symptom:** the noise categorical ranked **#1 by split count and by gain**, and holdout AUC dropped 0.934 → 0.922. The noise continuous ranked #43 by split count.
+- **Diagnosis:** native categorical splits group levels by training target statistics, which is overfitting through the split search. Split count is biased toward high-cardinality features.
+- **Fix for measurement:** permutation importance on held-out data scored both noise features at about 0 (or slightly negative). Use SHAP or permutation importance, never split count.
+
+### [Phase 8] The noise test exposed real categorical overfitting
+- **What I did:** switched the six high-cardinality text columns (DeviceInfo has 1,786 levels) from native categoricals to integer codes.
+- **Result:** holdout 0.9342 → 0.9375 (more than 4 standard deviations). Public LB 0.9498 → 0.9530; private LB 0.9212 → 0.9217. The best of the project, though the gain fades with distance from the training period.
+- **Interview one-liner:** "A sanity check on feature importance turned into a model improvement. A random ID ranked #1, which made me suspect my real high-cardinality categoricals, and fixing them gained 0.003 on the holdout."
+
+### [Phase 8] SHAP findings
+- uid aggregates carry 26% of attribution (24 features); the 339 V columns 23%. `C13` is monotonic: 0–1 is risky, 10+ is safe ("little history = risky").
+- Correlated C columns share credit (C1/C14 ρ = 0.88), so group them before concluding a feature is unimportant.
+- Reason codes come from per-row SHAP. But SHAP explains the model, not causation, and the masked V columns can't be explained to customers.
+
+### [Phase 9] A static model lost 0.047 AUC in 4 months; label delay costs about 0.02
+- **Simulation:** a model trained on days 1–60 went 0.914 → 0.883 → 0.873 → 0.867 over the following four months. Monthly retraining with a realistic 30-day label delay recovered most of it (0.898–0.904). The impossible no-delay oracle reached 0.92.
+- **Interview one-liner:** "Fraud models decay about 0.01 AUC a month here, so I'd retrain monthly. Waiting for chargebacks costs another ~0.02, which is why proxy labels such as disputes and analyst decisions matter."
+
+### [Phase 9] Score PSI stayed flat while AUC decayed
+- **Symptom:** score PSI ≤ 0.03 for most of a year, while the static model lost 0.047 AUC over the same months. Meanwhile `id_13` had PSI > 1.5 within a month, and `D15` crept from 0.003 to 0.195.
+- **Diagnosis:** PSI catches input drift, not concept drift (a change in P(fraud | x)).
+- **Lesson:** monitor inputs and scores daily (no labels needed), *and* delayed label-based metrics. Alert on jumps, not just levels.
+
+### [Phase 9] The feedback loop: naive labelling of declined transactions made the next model unlearn the riskiest patterns
+- **Simulation:** M1 declined the top 1% (24% of fraud). Labelling those as legitimate ("no chargeback") cut M2's PR-AUC from 0.565 to 0.519. M2's mean score on M1's top 1% fell from 0.85 to 0.52, although 85% of those are fraud.
+- **Fixes:** drop declined transactions from training (matched the oracle in one step, but leaves a blind spot over time), or use exploration (a random 5% let through, inverse-propensity weighted) for unbiased measurement and fresh labels.
+- **Interview one-liner:** "A fraud model changes the data it's later trained on. Never treat 'no chargeback' on a declined transaction as legitimate."
