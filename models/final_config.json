@@ -1,0 +1,12 @@
+{
+ "n_trees_80": 286,
+ "best_iter_60": 215,
+ "params": {
+  "learning_rate": 0.05,
+  "num_leaves": 127,
+  "min_child_samples": 100,
+  "colsample_bytree": 0.5,
+  "subsample": 0.8,
+  "subsample_freq": 1
+ }
+}
