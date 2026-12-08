@@ -30,6 +30,11 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 | 7 | 03 | Drop adversarial top 10 | time 80/20 (3 seeds) | 0.8977 ± 0.0016 | 0.506 | 0.9206 | 0.8986 | Hurts: drifting features are also predictive |
 | 8 | 03 | Drop adversarial top 50 | time 80/20 (3 seeds) | 0.8936 ± 0.0022 | 0.500 | 0.9183 | 0.8982 | Hurts more |
 | 9 | 03 | Add D1n | time 80/20 (3 seeds) | 0.9009 ± 0.0016 | 0.508 | 0.9231 | 0.9026 | Neutral as a raw feature; used for user IDs in Phase 5 |
+| 10 | 04 | scale_pos_weight = 27.5 | time 80/20 (3 seeds) | 0.9003 ± 0.0002 | 0.497 | – | – | No ranking gain; mean prediction 22% vs 3.4% actual |
+| 11 | 04 | Undersample 1:5 (5 draws) | time 80/20 | 0.9069 ± 0.0011 | 0.521 | 0.9238 | 0.9047 | 2.3× faster, slightly better |
+| 12 | 04 | Median impute + SMOTE 1:5 | time 80/20 (3 seeds) | 0.8858 ± 0.0006 | 0.486 | – | – | −0.008 vs imputed without SMOTE |
+| 13 | 04 | Full data, average of 5 seeds | time 80/20 | 0.9072 | 0.521 | 0.9259 | 0.9064 | Seed bagging helps the default model |
+| 14 | 04 | Undersample 1:5, average of 5 draws | time 80/20 | 0.9100 | 0.529 | 0.9270 | 0.9074 | **Best so far** |
 
 ---
 
@@ -111,3 +116,28 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 - **Diagnosis:** raw D1 ("days since the card was first seen") has a stable distribution. D1n is the card's *start date*, an identifier: 70.7% of test rows come from cards first seen after training ended.
 - **Fix:** don't use D1n as a drift fix. Use it as an ingredient of a user ID (Phase 5), which is how the winning solutions used it.
 - **Interview one-liner:** "I tested a popular feature trick before trusting it, and it did the opposite of what the forums claimed. Understanding *why* turned it into the key to building user IDs."
+
+### [Phase 4] Fixing the imbalance didn't improve ranking, but undersampling made everything faster
+- **What I did:** compared class weights, undersampling (1:1 to 1:10), oversampling and SMOTE on the time split.
+- **Result:** balanced `scale_pos_weight` was slightly worse (0.900 vs 0.902). Undersampling 1:5 was slightly *better* (0.907) on 1/5 of the data, 2.3× faster. Averaging 5 undersampled models reached private LB 0.9074, the best so far.
+- **Diagnosis:** AUC is a ranking metric and boosting already focuses on hard examples. Most legitimate rows are redundant.
+- **Interview one-liner:** "Class weights didn't help AUC. Undersampling the majority class 1:5 lost nothing, cut training time by more than half, and averaging five different samples beat the full-data model."
+
+### [Phase 4] SMOTE needed imputation and then hurt
+- **Symptom:** `ValueError: Input X contains NaN`. After median imputation, SMOTE cost −0.008 AUC versus the same features without SMOTE.
+- **Diagnosis:** imputation erases the missingness signal (Phase 1). Interpolating across 400 heavy-tailed, sparse dimensions doesn't produce realistic fraud.
+- **Interview one-liner:** "SMOTE is built for dense, low-dimensional data. On 400 sparse tabular features with a GBDT, it made things worse."
+
+### [Phase 4] Oversampling before the split inflated PR-AUC from 0.67 to 0.86
+- **Diagnosis:** copies of the same fraud landed in both train and validation, so the model was graded on memorised rows.
+- **Fix:** resample, impute, encode and scale inside the training fold only.
+
+### [Phase 4] Resampling and weights wreck probability calibration
+- **Symptom:** mean predicted fraud probability was 22% (balanced weights) and 9% (undersampled 1:5), against a true rate of 3.4%.
+- **Fix:** prior correction `p = βp / (βp − p + 1)`, where β is the legitimate-row sampling rate. The mean went to 3.0% and the Brier score 0.0301 → 0.0223, with AUC unchanged because the correction is monotonic.
+- **Interview one-liner:** "If the business uses the score as a probability, say expected loss = p × amount, resampling silently breaks it. I corrected for the sampling rate analytically."
+
+### [Phase 4] Zero variance across seeds meant a frozen sample, not stability
+- **Symptom:** undersampled runs gave identical scores for every seed (std = 0.0000).
+- **Diagnosis:** below 200k rows LightGBM bins from all rows, so the seed stops mattering. The randomness lived in the sampling step, which I'd fixed.
+- **Fix:** draw a different sample per run. True std ≈ ±0.001.

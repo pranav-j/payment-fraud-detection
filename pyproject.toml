@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "Payment fraud detection on the IEEE-CIS dataset, built step by step with every pitfall documented"
 requires-python = ">=3.12"
 dependencies = [
+    "imbalanced-learn>=0.14.2",
     "ipykernel>=7.4.0",
     "jupyterlab>=4.6.7",
     "lightgbm>=4.7.0",
