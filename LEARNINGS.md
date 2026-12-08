@@ -40,6 +40,10 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 | 17 | 05 | + global uid aggregates | time 80/20 (3 seeds) | 0.9352 ± 0.0001 | 0.638 | 0.9490 | 0.9186 | **Biggest single gain; best so far** |
 | 18 | 05 | + past-only uid aggregates | time 80/20 (3 seeds) | 0.9224 ± 0.0012 | 0.596 | 0.9371 | 0.9121 | Production-honest version: adds nothing |
 | 19 | 05 | global uid + uid-averaging post-processing | time 80/20 | 0.9364 | 0.594 | 0.9448 | 0.9124 | Popular trick hurts |
+| 20 | 06 | Final: trees chosen on es window (358 on full data), 3 seeds | 3-way time split (holdout) | 0.9369 | 0.630 | 0.9498 | 0.9212 | **Final model: best private LB** |
+| 21 | 06 | XGBoost (same features) | 3-way time split (holdout) | 0.9309 | 0.598 | – | – | Weaker; 0.93 correlated with LGBM |
+| 22 | 06 | LGBM + XGB rank blend 80/20 | 3-way time split (holdout) | 0.9367 | 0.625 | – | – | No gain |
+| 23 | 06 | Undersample 1:5, 5 bags (strong model) | 3-way time split (holdout) | 0.9386 | 0.614 | – | – | ROC up, PR down |
 
 ---
 
@@ -179,3 +183,18 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 - **What I did:** averaged predictions within each uid (a popular trick from the winning solution).
 - **Result:** PR-AUC 0.646 → 0.594 locally; private LB 0.9186 → 0.9124.
 - **Diagnosis:** our uid is approximate, and every compromised account has clean transactions before its first fraud. Averaging smears scores across both.
+
+### [Phase 6] Early-stopping on the reported set overstated AUC, slightly
+- **What I did:** (A) early-stopped on the holdout and reported its score, vs (C) chose trees on a separate window, refit, then scored the untouched holdout.
+- **Result:** A 0.9352 vs C 0.9340 (+0.0012 optimism). It was small because the curve is flat near its optimum.
+- **Also:** the same model scored 0.950 on the selection window and 0.916 on the holdout. Windows differ in difficulty, so only compare scores from the same window.
+- **Fix:** a three-way time split (fit / es / holdout). Refit with trees scaled by the data ratio.
+
+### [Phase 6] Hyperparameter search didn't beat a sensible default (winner's curse)
+- **What I did:** a 17-config random search, selected on the es window and also scored on the holdout.
+- **Result:** the baseline topped the selection window. The runner-up was −0.002 on the holdout. The best holdout configs (+0.001, within noise) ranked 4th and 9th in selection. Spearman ρ = 0.66 between windows. Only "small trees are worse" was robust.
+- **Interview one-liner:** "Tuning bought nothing measurable; features bought +0.012. I tune last and lightly, and never trust the argmax of a noisy search."
+
+### [Phase 6] XGBoost and blending didn't help; undersampling no longer did either
+- **Result:** XGBoost 0.931 vs LightGBM 0.937 (possibly overfitting greedy categorical splits on high-cardinality columns). Predictions were 0.93 rank-correlated, so a blend gave no gain. With the strong model, undersampling plus bagging traded PR-AUC (−0.015) for ROC-AUC (+0.002).
+- **Final model:** LightGBM, 469 features, 358 trees, 3 seeds, full data. **Private LB 0.9212** (Phase 2 baseline: 0.9031).
