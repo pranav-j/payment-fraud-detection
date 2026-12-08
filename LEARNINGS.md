@@ -35,6 +35,11 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 | 12 | 04 | Median impute + SMOTE 1:5 | time 80/20 (3 seeds) | 0.8858 ± 0.0006 | 0.486 | – | – | −0.008 vs imputed without SMOTE |
 | 13 | 04 | Full data, average of 5 seeds | time 80/20 | 0.9072 | 0.521 | 0.9259 | 0.9064 | Seed bagging helps the default model |
 | 14 | 04 | Undersample 1:5, average of 5 draws | time 80/20 | 0.9100 | 0.529 | 0.9270 | 0.9074 | **Best so far** |
+| 15 | 05 | Strong fixed config, raw features | time 80/20 (3 seeds) | 0.9203 ± 0.0009 | 0.596 | 0.9364 | 0.9087 | Better model alone: +0.006 private LB vs Phase 2 |
+| 16 | 05 | + frequency + amount/time | time 80/20 (3 seeds) | 0.9231 ± 0.0015 | 0.599 | – | – | Small gains |
+| 17 | 05 | + global uid aggregates | time 80/20 (3 seeds) | 0.9352 ± 0.0001 | 0.638 | 0.9490 | 0.9186 | **Biggest single gain; best so far** |
+| 18 | 05 | + past-only uid aggregates | time 80/20 (3 seeds) | 0.9224 ± 0.0012 | 0.596 | 0.9371 | 0.9121 | Production-honest version: adds nothing |
+| 19 | 05 | global uid + uid-averaging post-processing | time 80/20 | 0.9364 | 0.594 | 0.9448 | 0.9124 | Popular trick hurts |
 
 ---
 
@@ -141,3 +146,36 @@ Track every meaningful experiment. Local CV vs Kaggle LB disagreements are the m
 - **Symptom:** undersampled runs gave identical scores for every seed (std = 0.0000).
 - **Diagnosis:** below 200k rows LightGBM bins from all rows, so the seed stops mattering. The randomness lived in the sampling step, which I'd fixed.
 - **Fix:** draw a different sample per run. True std ≈ ±0.001.
+
+### [Phase 5] pandas 3 silently turned 12.5% of user IDs into NaN
+- **What I did:** built `uid = card1.astype(str) + "_" + addr1.astype(str) + "_" + D1n.astype(str)`, the standard 2019-notebook approach.
+- **Symptom:** a later cell crashed with `Input contains NaN`. Before that, everything ran.
+- **Diagnosis:** in pandas 3, `astype(str)` keeps missing values missing (in pandas 2 they became `"nan"`), so any missing `addr1` or `D1` made the whole key NaN. `value_counts(dropna=False)` treated those 12.5% of rows as one "user" with 137k transactions, and `groupby` silently dropped them. Those rows had an 11.6% fraud rate.
+- **Impact:** model AUC barely moved (NaN aggregates acted as a missing-addr1 flag), but a key statistic was inflated from 24% to 59%: "validation frauds whose uid already had fraud in training".
+- **Fix:** `fillna(-999)` before converting, plus `assert df["uid"].notna().all()`.
+- **Interview one-liner:** "A library upgrade changed how NaN converts to string, which silently merged 12% of transactions into one fake customer. The model hid it; my analysis didn't. Now I assert that keys are never null."
+
+### [Phase 5] Fraud is labelled per account
+- **Fact:** within a uid, the fraud rate is 0.0% before its first fraud and 45% after. 62% of fraudulent uids are entirely fraud. 24% of validation frauds belong to uids that already had fraud in training. Test overlaps less with train (23% of transactions from seen uids, vs 44% for validation).
+- **Implication:** user-level features dominate, and random folds leak account labels (this broke target encoding, below).
+
+### [Phase 5] Target encoding: leak, overfit, then fold leakage
+- **Results (default model, card1):**
+  - no TE: 0.9017
+  - TE from all rows: 0.9228 (leak)
+  - in-sample TE: 0.8852 (overfit)
+  - random out-of-fold TE: 0.8955 (still hurts)
+  - time-ordered TE: 0.9023 (neutral)
+- **Diagnosis:** random folds share compromised accounts across folds, the same leak as a random validation split.
+- **Lesson:** the encoding must respect the validation structure. Even done correctly it added nothing here.
+
+### [Phase 5] Half of the uid-aggregate gain comes from future transactions
+- **What I did:** compared global uid aggregates (computed over the account's past *and* future) against past-only (point-in-time) versions, with identical statistics.
+- **Result:** global +0.006, past-only −0.001 (0.9294 / 0.9224 vs 0.9231). Richer global statistics add another +0.006. Private LB: global 0.9186 vs past-only 0.9121.
+- **Lesson:** Kaggle rewards transductive features. In production that's training-serving skew. Real systems use point-in-time velocity features from a feature store.
+- **Interview one-liner:** "My best features were partly a Kaggle artefact. I quantified it: +0.006 AUC came from information a real-time system can't have."
+
+### [Phase 5] uid averaging hurt
+- **What I did:** averaged predictions within each uid (a popular trick from the winning solution).
+- **Result:** PR-AUC 0.646 → 0.594 locally; private LB 0.9186 → 0.9124.
+- **Diagnosis:** our uid is approximate, and every compromised account has clean transactions before its first fraud. Averaging smears scores across both.
